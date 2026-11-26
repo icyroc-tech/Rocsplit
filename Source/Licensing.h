@@ -1,5 +1,6 @@
 #pragma once
 #include <juce_core/juce_core.h>
+#include <juce_data_structures/juce_data_structures.h>  // juce::PropertiesFile
 
 // RocSplit licensing — byte-compatible with the Mac app (License.swift).
 // Key format:  STEM1.<base64url(canonical-JSON payload)>.<base64url(signature)>

@@ -60,6 +60,7 @@ target_compile_definitions(RocSplit PRIVATE
 
 target_link_libraries(RocSplit PRIVATE
     juce::juce_core
+    juce::juce_data_structures
     juce::juce_gui_basics
     juce::juce_gui_extra
     juce::juce_audio_basics

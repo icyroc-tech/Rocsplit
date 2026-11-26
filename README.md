@@ -31,11 +31,16 @@ sharing two things with the Mac app and the RocSplit plugin project:
   and Fast — the htdemucs_ft core has not been exported yet, so the two
   settings currently run the same model.
 - Verified on Linux (2026-11-25): the vendored engine + model separate a
-  real clip (stem-sum correlation 0.9997 vs the input) and the full app
-  configures/builds with the engine on. NOT yet compiled on Windows — the
-  first Windows compile proof is the GitHub Actions workflow (or a Windows
-  PC running build.bat), and the first on-Windows separation run is the
-  beta acceptance test.
+  real clip (stem-sum correlation 0.9997 vs the input); the shipping
+  SeparatorEngine glue ran end to end — a vocals+instrumental-only run
+  produced a full-length instrumental.wav from the raw separation; and
+  the FULL app (GUI + licensing + engine) compiled and linked clean.
+  That first-ever compile caught one latent shell bug, now fixed:
+  Licensing.cpp uses juce::PropertiesFile, which lives in the
+  juce_data_structures module the project never linked. NOT yet compiled
+  on Windows — the first Windows compile proof is the GitHub Actions
+  workflow (or a Windows PC running build.bat), and the first
+  on-Windows separation run is the beta acceptance test.
 
 ## Build on a Windows PC
 

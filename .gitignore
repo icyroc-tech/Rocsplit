@@ -1,0 +1,9 @@
+# Build output
+build/
+build-*/
+dist/
+*.user
+.vs/
+
+# Local ONNX Runtime checkouts used via -DROCSPLIT_ORT_DIR stay out of the
+# tree; the vendored per-platform runtimes under third_party/ ARE tracked.

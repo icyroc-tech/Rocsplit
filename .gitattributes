@@ -1,0 +1,4 @@
+# The HTDemucs model weights exceed GitHub's 100 MB per-file limit and are
+# stored in Git LFS. The workflow checks out with lfs: true.
+model/htdemucs_core.onnx.data filter=lfs diff=lfs merge=lfs -text
+model/htdemucs_core.onnx filter=lfs diff=lfs merge=lfs -text

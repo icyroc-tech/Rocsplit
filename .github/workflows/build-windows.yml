@@ -1,0 +1,53 @@
+# Builds RocSplit.exe on a Microsoft-hosted Windows machine - no Windows PC
+# needed locally. Push this project to a GitHub repo, open the Actions tab,
+# run "Build Windows" (or push), then download the RocSplit-Windows artifact
+# from the finished run. That zip is what beta testers receive.
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      # lfs: true — the HTDemucs model weights (model/htdemucs_core.onnx.data,
+      # ~168 MB) are stored in Git LFS and must be real files, not pointers.
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DROCSPLIT_ENGINE_ONNX=1
+
+      - name: Build (Release)
+        run: cmake --build build --config Release
+
+      # CMake's post-build step already places onnxruntime.dll,
+      # onnxruntime_providers_shared.dll and the model files next to
+      # RocSplit.exe; collect each one by name so a missing file fails
+      # the run instead of shipping testers a broken zip.
+      - name: Collect app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $rel = "build/RocSplit_artefacts/Release"
+          foreach ($f in @("RocSplit.exe",
+                           "onnxruntime.dll",
+                           "onnxruntime_providers_shared.dll",
+                           "htdemucs_core.onnx",
+                           "htdemucs_core.onnx.data")) {
+            if (-not (Test-Path "$rel/$f")) { throw "Missing expected build output: $rel/$f" }
+            Copy-Item "$rel/$f" dist/
+          }
+          Copy-Item "BETA-TESTING.txt" dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RocSplit-Windows
+          path: dist/
+          retention-days: 30

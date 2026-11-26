@@ -1,0 +1,27 @@
+RocSplit for Windows - BETA
+Kravyn Audio
+
+Thanks for testing RocSplit!
+
+INSTALL
+  Just unzip and run RocSplit.exe. No installer yet.
+  Windows will warn "Windows protected your PC" because the beta is not
+  code-signed yet: click "More info" -> "Run anyway". That's expected
+  for the beta; the paid release will be signed.
+
+USING IT
+  1. Drop a song in (WAV / MP3 / FLAC / M4A) or click "Choose song..."
+  2. Pick Best quality (slower, better) or Fast
+  3. Tick the stems you want (Instrumental gives you a karaoke mix)
+  4. SEPARATE - stems land in the output folder
+
+LICENSE
+  The beta runs free for 3 separations. If you were given a STEM1 license
+  key, paste it in the box at the bottom and hit Activate - the same key
+  works in the Mac version too.
+
+PLEASE REPORT BACK
+  - Your Windows version (10 or 11) and whether your PC is Intel/AMD or ARM
+  - Did it open? Did a separation finish? How long did it take?
+  - Anything that looked broken, froze, or sounded wrong
+  Send reports to the person who gave you this beta. Screenshots help!

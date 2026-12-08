@@ -21,10 +21,11 @@ juce_add_gui_app(RocSplit
     PLUGIN_MANUFACTURER_CODE Krav
     PLUGIN_CODE             RcSp)
 
-# --- Separation engine (ONNX Runtime + HTDemucs core) -----------------------
-# The proven C++ engine (engine/, vendored from the RocSplit plugin project)
-# links ONNX Runtime 1.20.1, vendored per platform under third_party/.
-# ROCSPLIT_ORT_DIR can be pointed elsewhere (e.g. a system ONNX Runtime).
+# --- Separation engine (ONNX Runtime + SCNet-large core) ------------------
+# The C++ engine (engine/, a port of the Mac app's separate_onnx.py
+# pipelines) links ONNX Runtime 1.20.1, vendored per platform under
+# third_party/. ROCSPLIT_ORT_DIR can be pointed elsewhere (e.g. a system
+# ONNX Runtime).
 option(ROCSPLIT_ENGINE_ONNX "Link the ONNX separation engine" ON)
 if(WIN32)
     set(ROCSPLIT_ORT_DIR_DEFAULT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/onnxruntime-win-x64-1.20.1")
@@ -34,7 +35,7 @@ endif()
 set(ROCSPLIT_ORT_DIR "${ROCSPLIT_ORT_DIR_DEFAULT}"
     CACHE PATH "ONNX Runtime root (include/ + lib/)")
 set(ROCSPLIT_MODEL_DIR "${CMAKE_CURRENT_SOURCE_DIR}/model"
-    CACHE PATH "Folder holding htdemucs_core.onnx (+ .data)")
+    CACHE PATH "Folder holding scnet-large.onnx and the spleeter/ stem models")
 
 target_sources(RocSplit PRIVATE
     Source/Main.cpp
@@ -60,6 +61,7 @@ target_compile_definitions(RocSplit PRIVATE
 
 target_link_libraries(RocSplit PRIVATE
     juce::juce_core
+    juce::juce_cryptography
     juce::juce_data_structures
     juce::juce_gui_basics
     juce::juce_gui_extra
@@ -87,14 +89,16 @@ if(ROCSPLIT_ENGINE_ONNX)
 
     if(WIN32)
         target_link_libraries(RocSplit PRIVATE "${ROCSPLIT_ORT_DIR}/lib/onnxruntime.lib")
-        # Ship the runtime DLLs and the model next to RocSplit.exe.
+        # Ship the runtime DLLs and the models next to RocSplit.exe.
         add_custom_command(TARGET RocSplit POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${ROCSPLIT_ORT_DIR}/lib/onnxruntime.dll"
                 "${ROCSPLIT_ORT_DIR}/lib/onnxruntime_providers_shared.dll"
-                "${ROCSPLIT_MODEL_DIR}/htdemucs_core.onnx"
-                "${ROCSPLIT_MODEL_DIR}/htdemucs_core.onnx.data"
+                "${ROCSPLIT_MODEL_DIR}/scnet-large.onnx"
                 "$<TARGET_FILE_DIR:RocSplit>"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${ROCSPLIT_MODEL_DIR}/spleeter"
+                "$<TARGET_FILE_DIR:RocSplit>/spleeter"
             COMMAND_EXPAND_LISTS)
     else()
         target_link_libraries(RocSplit PRIVATE "${ROCSPLIT_ORT_DIR}/lib/libonnxruntime.so")
@@ -102,9 +106,11 @@ if(ROCSPLIT_ENGINE_ONNX)
             BUILD_RPATH "${ROCSPLIT_ORT_DIR}/lib")
         add_custom_command(TARGET RocSplit POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${ROCSPLIT_MODEL_DIR}/htdemucs_core.onnx"
-                "${ROCSPLIT_MODEL_DIR}/htdemucs_core.onnx.data"
+                "${ROCSPLIT_MODEL_DIR}/scnet-large.onnx"
                 "$<TARGET_FILE_DIR:RocSplit>"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${ROCSPLIT_MODEL_DIR}/spleeter"
+                "$<TARGET_FILE_DIR:RocSplit>/spleeter"
             COMMAND_EXPAND_LISTS)
     endif()
 endif()

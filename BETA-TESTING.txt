@@ -16,9 +16,10 @@ USING IT
   4. SEPARATE - stems land in the output folder
 
 LICENSE
-  The beta runs free for 3 separations. If you were given a STEM1 license
-  key, paste it in the box at the bottom and hit Activate - the same key
-  works in the Mac version too.
+  The beta runs free for 3 separations. License keys are locked to one
+  machine: the app shows "This PC's machine code" at the bottom - send
+  that code to Kravyn Audio and your STEM1 key will be issued for it.
+  Paste the key in the box and hit Activate.
 
 PLEASE REPORT BACK
   - Your Windows version (10 or 11) and whether your PC is Intel/AMD or ARM

@@ -1,12 +1,14 @@
 #include "SeparatorEngine.h"
 
-// Phase 2: the ONNX engine is linked. The proven C++ engine
-// (engine/engine.cpp + engine/stft.cpp, vendored from the RocSplit plugin
-// project's engine-cpp — parity vs demucs apply_model proven 2026-10-30)
-// runs the HTDemucs core (model/htdemucs_core.onnx, shipped next to the
-// executable); this file is the JUCE glue around it: decode + resample to
-// 44.1 kHz stereo, trim, separate, write the kept stems, build the
-// instrumental, and apply the optional lookahead limiter.
+// Phase 2: the ONNX engine is linked. The C++ engine (engine/engine.cpp
+// + engine/stft.cpp) runs SCNet-large — and, for Best, the Spleeter
+// blend — from the model files shipped next to the executable
+// (scnet-large.onnx + spleeter/), replicating the Mac app's engine
+// (~/workspace/stem-sep/mac/separate_onnx.py). This file is the JUCE
+// glue around it: decode + resample to 44.1 kHz stereo, trim, separate,
+// write the kept stems, build the instrumental, and apply the optional
+// lookahead limiter. (The previous engine core this replaced was
+// removed 2026-12-08: its weights are not cleared for commercial use.)
 //
 // INSTRUMENTAL RULE (Mac bug, 2026-11-13): the instrumental is summed from
 // the RAW separation (drums+bass+other), never from the stems the user
@@ -15,9 +17,8 @@
 // first build: vocals+instrumental checked, drums/bass/other unchecked,
 // must still produce a full-length instrumental.wav.
 //
-// QUALITY: v1 ships the single proven htdemucs core for both Best and
-// Fast (the htdemucs_ft core has not been exported yet), so the quality
-// toggle currently selects the same model either way — noted in README.
+// QUALITY: Best and Fast are the Mac app's two tiers — Best blends
+// SCNet-large with Spleeter (0.75/0.25), Fast is SCNet-large alone.
 //
 // Build with -DROCSPLIT_ENGINE_ONNX=1 (the default in CMakeLists.txt now
 // that ONNX Runtime is vendored under third_party/).
@@ -34,23 +35,27 @@
 
 namespace {
 
-juce::File findModelFile()
+// Finds the folder holding the engine models (scnet-large.onnx, plus
+// spleeter/ for Best), searching next to the executable, in a model/
+// subfolder, in the working directory, and in the source tree when
+// running from a build folder.
+juce::File findModelDir()
 {
     const auto exeDir = juce::File::getSpecialLocation (juce::File::currentExecutableFile)
                             .getParentDirectory();
     const auto cwd = juce::File::getCurrentWorkingDirectory();
     const juce::File candidates[] = {
-        exeDir.getChildFile ("htdemucs_core.onnx"),
-        exeDir.getChildFile ("model").getChildFile ("htdemucs_core.onnx"),
-        cwd.getChildFile ("htdemucs_core.onnx"),
-        cwd.getChildFile ("model").getChildFile ("htdemucs_core.onnx"),
+        exeDir,
+        exeDir.getChildFile ("model"),
+        cwd,
+        cwd.getChildFile ("model"),
         // Running from a build tree: <root>/build/RocSplit_artefacts/<cfg>/
         exeDir.getParentDirectory().getParentDirectory().getParentDirectory()
-            .getChildFile ("model").getChildFile ("htdemucs_core.onnx"),
+            .getChildFile ("model"),
     };
-    for (const auto& f : candidates)
-        if (f.existsAsFile())
-            return f;
+    for (const auto& dir : candidates)
+        if (dir.getChildFile ("scnet-large.onnx").existsAsFile())
+            return dir;
     return {};
 }
 
@@ -213,10 +218,10 @@ private:
             return;
         }
 
-        const auto model = findModelFile();
-        if (! model.existsAsFile())
+        const auto modelDir = findModelDir();
+        if (! modelDir.isDirectory())
         {
-            message = "Could not find the separation model (htdemucs_core.onnx) "
+            message = "Could not find the separation models (scnet-large.onnx) "
                       "next to the app. Re-extract the full RocSplit zip.";
             return;
         }
@@ -224,7 +229,9 @@ private:
         report (0.03, "Loading model...");
         std::string createError;
         auto separator = rocsplit::Separator::create (
-            model.getFullPathName().toStdString(), &createError);
+            modelDir.getFullPathName().toStdString(),
+            req.bestQuality ? rocsplit::Quality::Best : rocsplit::Quality::Fast,
+            &createError);
         if (separator == nullptr)
         {
             message = "Model failed to load: " + juce::String (createError);
@@ -251,7 +258,7 @@ private:
                                      ? (double) doneChunks / (double) totalChunks
                                      : 0.0;
                 report (0.05 + 0.87 * f,
-                        "Separating... chunk " + juce::String (doneChunks)
+                        "Separating... step " + juce::String (doneChunks)
                             + " of " + juce::String (totalChunks));
             });
         if (! separated)
@@ -348,7 +355,7 @@ void SeparatorEngine::start (Request request, ProgressFn progress, DoneFn done)
     done (false,
           "Separation engine is not linked in this build. "
           "Build with -DROCSPLIT_ENGINE_ONNX=1 (CMake default) so the "
-          "vendored ONNX Runtime and HTDemucs core are included.",
+          "vendored ONNX Runtime and SCNet engine are included.",
           {});
     return;
    #else

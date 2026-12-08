@@ -1,22 +1,23 @@
 #pragma once
-// Host-side spectral transforms matching demucs (HTDemucs._spec/_magnitude/
-// _mask/_ispec in demucs/htdemucs.py, built on demucs/spec.py) in convention:
+// Host-side spectral transforms for the SCNet-large + Spleeter engine,
+// replicating the Mac reference implementation exactly
+// (~/workspace/stem-sep/mac/run_large.py and run_blend.py, numpy):
 //
-//   * periodic Hann window, nfft = 4096, hop = 1024
-//   * torch.stft(normalized=True): frames scaled by 1/sqrt(nfft)
-//   * torch.istft(normalized=True): weighted overlap-add divided by the
-//     squared-window envelope, scaled by sqrt(nfft) (empirically verified:
-//     istft(normalized=False) is exactly the plain WOLA inverse, and the
-//     normalized=True result is sqrt(nfft) times it)
-//   * center=True reflect padding on both transforms
-//   * _spec's own reflect pad1d (3*hop/2 on the left) plus its crop of the
-//     Nyquist bin and of the first/last two frames
-//   * cac=True stacking: audio channel c contributes [real, imag] as
-//     stacked channels 2c and 2c+1
+//   * SCNet (run_large.py stft/istft): NO window (rectangular),
+//     torch.stft(normalized=True) convention — frames scaled by
+//     1/sqrt(nfft), center=True reflect padding; the iSTFT is the plain
+//     overlap-add inverse (rectangular window envelope), scaled back by
+//     sqrt(nfft), computed in double precision like numpy's complex128
+//     path, with the center pad cropped off.
+//   * Spleeter (run_blend.py stft/istft): periodic Hann window,
+//     UNnormalized rfft, a front zero pad of nfft-hop samples (no center
+//     padding), iSTFT by weighted overlap-add divided by the sum of
+//     squared window values. All double precision, like the reference
+//     (which runs its STFT on the float64 mix).
 //
 // Layouts:
-//   spec z:      [channel][frame][freq]  complex, freq count = kFreqBins
-//   magnitude:   [2*channel][freq][frame] float (the ONNX core's input)
+//   SCNet z:     [frame][freq] complex, freq count = kFreqBinsFull (2049)
+//   Spleeter z:  [frame][freq] complex, freq count = kFreqBinsFull (2049)
 
 #include <complex>
 #include <vector>
@@ -25,23 +26,38 @@
 
 namespace rocsplit::dsp {
 
-inline constexpr int kFreqBins = kNfft / 2;      // 2048 (Nyquist bin cropped)
-inline constexpr int kFreqBinsFull = kNfft / 2 + 1;  // 2049 inside _ispec
+inline constexpr int kFreqBinsFull = kNfft / 2 + 1;  // 2049
+inline constexpr int kSpleeterPad = kNfft - kHop;    // 3072 front zero pad
 
-// Frames produced by _spec for a waveform of `length` samples: ceil(len/hop).
-inline int specFrames(int length) { return (length + kHop - 1) / kHop; }
+// --- SCNet ---------------------------------------------------------------
+// Frames produced for a segment of `length` samples (length is always a
+// multiple of kHop in the engine): length / kHop + 1.
+inline int scnetFrames(int length) { return length / kHop + 1; }
 
-// HTDemucs._spec: planar input x[channel][length] -> z (layout above),
-// framesOut = specFrames(length).
-void spec(const float* x, int channels, int length,
-          std::vector<std::complex<float>>& z, int& framesOut);
+// STFT of one channel: x[length] -> z ([frame][freq], scnetFrames(length)
+// frames). Reflect-centers like torch.stft(center=True, pad_mode='reflect').
+void scnetStft(const float* x, int length,
+               std::vector<std::complex<float>>& z, int& framesOut);
 
-// HTDemucs._magnitude with cac=True: z -> real-stacked magnitude tensor.
-void magnitude(const std::complex<float>* z, int channels, int frames,
-               float* mag);
+// Inverse of scnetStft: z ([frame][freq], `frames` frames) -> out, which
+// receives (frames - 1) * kHop samples (the center crop is applied).
+void scnetIstft(const std::complex<float>* z, int frames, double* out);
 
-// HTDemucs._ispec for ONE channel: z is [frame][freq] (kFreqBins bins,
-// `frames` frames as produced by spec()); writes `length` samples to out.
-void ispec(const std::complex<float>* z, int frames, int length, float* out);
+// --- Spleeter --------------------------------------------------------------
+// Frames produced for a waveform of `length` samples:
+// ceil((kSpleeterPad + length) / kHop).
+inline int spleeterFrames(int length) {
+    return (kSpleeterPad + length + kHop - 1) / kHop;
+}
+
+// STFT of one channel: x[length] (double) -> spec ([frame][freq],
+// spleeterFrames(length) frames), periodic Hann, front zero pad.
+void spleeterStft(const double* x, int length,
+                  std::vector<std::complex<double>>& spec);
+
+// Inverse of spleeterStft: writes `length` samples to out (front pad
+// trimmed), dividing by the squared-window envelope where it is > 1e-8.
+void spleeterIstft(const std::complex<double>* spec, int frames, int length,
+                   double* out);
 
 }  // namespace rocsplit::dsp

@@ -2,13 +2,11 @@
 #include <juce_core/juce_core.h>
 #include <functional>
 
-// Separation engine interface. The real engine is the ONNX Runtime build of
-// HTDemucs proven in the RocSplit plugin project (phase 1, 2026-10-29):
-// the ONNX core graph takes the real-stacked spectrogram + waveform; the
-// host owns STFT/iSTFT and Demucs-weighted chunking. That C++ engine is
-// shared between this app and the plugin — see ../rocsplit-plugin/onnx/.
-// Until the engine is linked (ROCSPLIT_ENGINE_ONNX), start() reports the
-// not-linked state honestly instead of faking a separation.
+// Separation engine interface. The real engine is the ONNX Runtime build
+// of SCNet-large (plus the Spleeter blend for Best) in engine/ — a C++
+// port of the Mac app's engine (~/workspace/stem-sep/mac/separate_onnx.py),
+// linked when ROCSPLIT_ENGINE_ONNX is set. Until then, start() reports
+// the not-linked state honestly instead of faking a separation.
 class SeparatorEngine
 {
 public:
@@ -16,7 +14,9 @@ public:
     {
         juce::File inputFile;
         juce::File outputFolder;
-        bool bestQuality = true;              // Best = htdemucs_ft, Fast = htdemucs
+        bool bestQuality = true;              // Best = 0.75*SCNet-large + 0.25*Spleeter
+                                              // (Mac "blend"), Fast = SCNet-large alone
+                                              // (Mac "scnet") — same tiers as the Mac app
         bool stemsVocals = true, stemsDrums = true, stemsBass = true, stemsOther = true;
         bool instrumental = true;             // mixdown of the RAW separation's drums+bass+other,
                                               // regardless of which stems are kept as loose files.

@@ -25,6 +25,8 @@ private:
     void buttonClicked (juce::Button*) override;
     void chooseSong();
     void chooseOutputFolder();
+    void runCheckIn();
+    void onCheckInResult (Licensing::CheckInResult result);
     void refreshLicenseUI();
     void refreshSeparateEnabled();
     void startSeparation();
@@ -34,8 +36,11 @@ private:
     juce::Colour gold { 0.96f, 0.76f, 0.32f, 1.0f };
 
     juce::Label titleLabel, brandLabel, songLabel, statusLabel, licenseLabel;
+    juce::Label machineHintLabel;
+    juce::TextEditor machineCodeEditor;
     juce::TextButton chooseSongButton { "Choose song..." }, outputButton { "Output folder..." };
     juce::TextButton separateButton { "SEPARATE" }, activateButton { "Activate" };
+    juce::TextButton copyCodeButton { "Copy code" };
     juce::ComboBox qualityBox;
     juce::ToggleButton tglVocals { "Vocals" }, tglDrums { "Drums" }, tglBass { "Bass" },
                        tglOther { "Other" }, tglInstrumental { "Instrumental" },

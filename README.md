@@ -4,42 +4,63 @@ Kravyn Audio. The Mac flagship is the SwiftUI app (~/workspace/stem-sep);
 this JUCE project is the **Windows edition**, built from the same design and
 sharing two things with the Mac app and the RocSplit plugin project:
 
-1. **The separation engine** — the ONNX HTDemucs core proven 2026-10-29 in
-   `~/workspace/rocsplit-plugin/onnx/` (host owns STFT/iSTFT + Demucs chunk
-   weighting). Wiring it in is phase 2, shared with the plugin.
+1. **The separation engine** — SCNet-large (plus the Spleeter blend for
+   Best), the same engine the Mac app switched to on 2026-11-28. The C++
+   engine in `engine/` is a port of the Mac's Python pipelines
+   (`~/workspace/stem-sep/mac/separate_onnx.py`); both models are
+   MIT-licensed. It replaced the previous ONNX core on 2026-12-08 —
+   that core's weights are not cleared for commercial use, so they are
+   out of the tree entirely.
 2. **Licensing** — identical STEM1 keys. The C++ verifier in
    `Source/Licensing.cpp` + the vendored ed25519 (orlp, zlib-style license)
    was proven against a real keygen-issued key on 2026-10-29: valid key
    verifies, tampered payload rejected. **One key works on Mac + Windows.**
    Unlicensed = 3 trial separations, same as Mac.
+   Machine locking (2026-12-08, both platforms): v2 keys carry a "mach"
+   list of 1-2 machine fingerprints (SHA-256 of the normalized
+   MachineGuid on Windows) and only activate on a listed machine. v1
+   keys are rejected as legacy with a free-replacement message. The app
+   shows "This PC's machine code" so buyers can send it in for their key.
+   License callback (2026-12-08): a soft check-in on launch and on
+   activation POSTs {serial, mach, app, version} to
+   https://kravynaudio.com/license/check (one base-URL constant in
+   Licensing.cpp); only a "revoked" answer acts (key cleared, back to
+   trial), and any failure changes nothing. Hard backstop: 90 days
+   without a successful check-in pauses the license to trial until one
+   succeeds; stored dates never move backward. The server is not live
+   yet, so check-ins fail soft by design.
 
 ## Status
 
 - App shell COMPLETE: song picker + drag-drop, Best/Fast quality, stem
   toggles (vocals/drums/bass/other + instrumental), limiter toggle,
   output folder, progress + log, license activation + trial counter.
-- Engine WIRED (2026-11-25 build pass): the proven C++ engine is vendored
-  under `engine/` (copy of the plugin project's engine-cpp, parity-proven
-  2026-10-30), ONNX Runtime 1.20.1 is vendored under `third_party/`
-  (Windows x64 from Microsoft's official NuGet package), and the HTDemucs
-  core model is in `model/` (the `.data` weights are in Git LFS — they
-  exceed GitHub's 100 MB file limit). CMake links it all with
-  `-DROCSPLIT_ENGINE_ONNX=1` (the default) and copies the ORT DLLs + model
-  next to the executable after every build. The instrumental is summed
-  from the RAW separation (drums+bass+other), never from the kept stems.
-- Quality toggle: v1 ships the single proven htdemucs core for both Best
-  and Fast — the htdemucs_ft core has not been exported yet, so the two
-  settings currently run the same model.
-- Verified on Linux (2026-11-25): the vendored engine + model separate a
-  real clip (stem-sum correlation 0.9997 vs the input); the shipping
-  SeparatorEngine glue ran end to end — a vocals+instrumental-only run
-  produced a full-length instrumental.wav from the raw separation; and
-  the FULL app (GUI + licensing + engine) compiled and linked clean.
-  That first-ever compile caught one latent shell bug, now fixed:
-  Licensing.cpp uses juce::PropertiesFile, which lives in the
-  juce_data_structures module the project never linked. NOT yet compiled
-  on Windows — the first Windows compile proof is the GitHub Actions
-  workflow (or a Windows PC running build.bat), and the first
+- Engine WIRED, swapped 2026-12-08: the C++ engine under `engine/` is a
+  port of the Mac app's Python engine (SCNet-large + Spleeter blend),
+  ONNX Runtime 1.20.1 is vendored under `third_party/` (Windows x64 from
+  Microsoft's official NuGet package), and the models are in `model/`:
+  `scnet-large.onnx` (~45 MB) and `spleeter/{vocals,drums,bass,other}.onnx`
+  (~39 MB each) — all plain git files, no Git LFS. CMake links it all
+  with `-DROCSPLIT_ENGINE_ONNX=1` (the default) and copies the ORT DLLs
+  + models next to the executable after every build. The instrumental
+  is summed from the RAW separation (drums+bass+other), never from the
+  kept stems.
+- Quality toggle: the Mac app's two tiers. Best = 0.75 * SCNet-large +
+  0.25 * Spleeter (Mac "blend"); Fast = SCNet-large alone (Mac "scnet").
+- Verified on Linux (2026-12-08): the FULL app (GUI + licensing +
+  engine) compiled and linked clean, and the swapped engine was
+  measured against the Mac Python reference on the same inputs —
+  Fast/SCNet: correlation 1.000000 on every stem, max difference
+  exactly 1 LSB of 16-bit; Best/blend: correlation >= 0.999998, max
+  difference 2 LSB. The multi-segment overlap-add path was verified
+  separately (correlation 1.000000) because a full-length real-model
+  run exceeds this VM's memory. Licensing was verified end to end
+  against keys signed with the real keygen key: v2 match / v2 wrong
+  machine / v1 legacy / tampered invalid, the 90-day backstop, and a
+  fail-soft check-in. That pass also caught a real bug in the old
+  verifier (see ENGINE-SWAP-REPORT.md in the goal folder). NOT yet
+  compiled on Windows — the first Windows compile proof is the GitHub
+  Actions workflow (or a Windows PC running build.bat), and the first
   on-Windows separation run is the beta acceptance test.
 
 ## Build on a Windows PC
@@ -53,9 +74,8 @@ Needs Visual Studio 2022 ("Desktop development with C++"). Double-click
 This folder includes `.github/workflows/build-windows.yml`. Push the project
 to a GitHub repo → Actions tab → "Build Windows" → download the
 **RocSplit-Windows** artifact (a zip with RocSplit.exe, onnxruntime.dll,
-onnxruntime_providers_shared.dll, the model files + BETA-TESTING.txt).
-That zip is exactly what testers receive. The workflow checks out Git LFS
-(the model weights), so the push must go through with Git LFS installed.
+onnxruntime_providers_shared.dll, scnet-large.onnx, the spleeter/ model
+folder + BETA-TESTING.txt). That zip is exactly what testers receive.
 
 ## Building on Linux (development check only)
 

@@ -1,4 +1,4 @@
-// STFT/iSTFT implementing demucs' exact conventions — see stft.h.
+// STFT/iSTFT replicating the Mac reference pipelines — see stft.h.
 #include "stft.h"
 
 #include <algorithm>
@@ -10,7 +10,10 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// Iterative radix-2 FFT (n = 4096 here), float precision.
+// Iterative radix-2 FFT (n = 4096 here), templated on the scalar type so
+// the SCNet path can run float (numpy complex64) and the Spleeter / SCNet
+// inverse paths can run double (numpy complex128).
+template <typename T>
 class Fft {
 public:
     explicit Fft(int n) : n_(n), rev_(n), roots_(n / 2) {
@@ -24,12 +27,12 @@ public:
         }
         for (int k = 0; k < n / 2; ++k) {
             const double a = -2.0 * kPi * k / n;
-            roots_[k] = {(float)std::cos(a), (float)std::sin(a)};
+            roots_[k] = {(T)std::cos(a), (T)std::sin(a)};
         }
     }
 
     // Unscaled forward DFT: X[k] = sum_n x[n] * exp(-2 pi i k n / N).
-    void forward(std::complex<float>* a) const {
+    void forward(std::complex<T>* a) const {
         for (int i = 0; i < n_; ++i) {
             const int j = rev_[i];
             if (j > i) std::swap(a[i], a[j]);
@@ -39,9 +42,9 @@ public:
             const int step = n_ / len;
             for (int i = 0; i < n_; i += len) {
                 for (int k = 0; k < half; ++k) {
-                    const std::complex<float> w = roots_[k * step];
-                    const std::complex<float> u = a[i + k];
-                    const std::complex<float> v = a[i + k + half] * w;
+                    const std::complex<T> w = roots_[k * step];
+                    const std::complex<T> u = a[i + k];
+                    const std::complex<T> v = a[i + k + half] * w;
                     a[i + k] = u + v;
                     a[i + k + half] = u - v;
                 }
@@ -49,37 +52,42 @@ public:
         }
     }
 
-    // Inverse DFT with the 1/N scaling (torch.fft.ifft convention).
-    void inverse(std::complex<float>* a) const {
+    // Inverse DFT with the 1/N scaling (numpy.fft.irfft convention).
+    void inverse(std::complex<T>* a) const {
         for (int i = 0; i < n_; ++i) a[i] = std::conj(a[i]);
         forward(a);
-        const float s = 1.0f / (float)n_;
+        const T s = (T)1 / (T)n_;
         for (int i = 0; i < n_; ++i) a[i] = std::conj(a[i]) * s;
     }
 
 private:
     int n_;
     std::vector<int> rev_;
-    std::vector<std::complex<float>> roots_;
+    std::vector<std::complex<T>> roots_;
 };
 
-const Fft& fft() {
-    static const Fft f(kNfft);
+const Fft<float>& fftF() {
+    static const Fft<float> f(kNfft);
+    return f;
+}
+const Fft<double>& fftD() {
+    static const Fft<double> f(kNfft);
     return f;
 }
 
-// Periodic Hann window (torch.hann_window default), double-computed.
-const std::vector<float>& hann() {
-    static const std::vector<float> w = [] {
-        std::vector<float> v(kNfft);
+// Periodic Hann window (numpy.hanning(nfft + 1)[:-1] == torch.hann_window
+// default), double-computed.
+const std::vector<double>& hann() {
+    static const std::vector<double> w = [] {
+        std::vector<double> v(kNfft);
         for (int i = 0; i < kNfft; ++i)
-            v[i] = (float)(0.5 - 0.5 * std::cos(2.0 * kPi * i / kNfft));
+            v[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * i / kNfft);
         return v;
     }();
     return w;
 }
 
-// torch F.pad mode='reflect' index map: mirror about the edge samples,
+// numpy.pad mode='reflect' index map: mirror about the edge samples,
 // edges not repeated (period 2*(len-1)).
 inline int reflectIndex(int i, int len) {
     if (len <= 1) return 0;
@@ -91,92 +99,92 @@ inline int reflectIndex(int i, int len) {
 
 }  // namespace
 
-void spec(const float* x, int channels, int length,
-          std::vector<std::complex<float>>& z, int& framesOut) {
-    const int le = specFrames(length);
-    framesOut = le;
-    const int pad = kHop / 2 * 3;                        // 1536
-    const int padRight = pad + le * kHop - length;
-    const int paddedLen = length + pad + padRight;       // == le*hop + 2*pad
-    const int xeLen = paddedLen + kNfft;                 // center=True pad
-    const int totalFrames = le + 4;
+// ------------------------------------------------------------------ SCNet
+void scnetStft(const float* x, int length,
+               std::vector<std::complex<float>>& z, int& framesOut) {
+    const int frames = scnetFrames(length);
+    framesOut = frames;
     const float scale = 1.0f / std::sqrt((float)kNfft);  // normalized=True
-    const auto& win = hann();
-
-    z.assign((size_t)channels * le * kFreqBins, {0.f, 0.f});
-    std::vector<float> xp(paddedLen), xe(xeLen);
+    z.assign((size_t)frames * kFreqBinsFull, {0.f, 0.f});
     std::vector<std::complex<float>> frame(kNfft);
-
-    for (int c = 0; c < channels; ++c) {
-        const float* xc = x + (size_t)c * length;
-        for (int i = 0; i < paddedLen; ++i)
-            xp[i] = xc[reflectIndex(i - pad, length)];
-        for (int i = 0; i < xeLen; ++i)
-            xe[i] = xp[reflectIndex(i - kNfft / 2, paddedLen)];
-
-        for (int f = 0; f < totalFrames; ++f) {
-            const float* src = xe.data() + (size_t)f * kHop;
-            for (int n = 0; n < kNfft; ++n) frame[n] = {src[n] * win[n], 0.f};
-            fft().forward(frame.data());
-            if (f < 2 || f >= 2 + le) continue;  // _spec crops 2 frames/side
-            auto* dst = z.data() + ((size_t)c * le + (f - 2)) * kFreqBins;
-            for (int k = 0; k < kFreqBins; ++k) dst[k] = frame[k] * scale;
-        }
+    for (int t = 0; t < frames; ++t) {
+        const int base = t * kHop - kNfft / 2;  // center=True reflect pad
+        for (int n = 0; n < kNfft; ++n)
+            frame[n] = {x[reflectIndex(base + n, length)], 0.f};
+        fftF().forward(frame.data());
+        auto* dst = z.data() + (size_t)t * kFreqBinsFull;
+        for (int k = 0; k < kFreqBinsFull; ++k) dst[k] = frame[k] * scale;
     }
 }
 
-void magnitude(const std::complex<float>* z, int channels, int frames,
-               float* mag) {
-    // mag layout: [2*channel][freq][frame]; stacked channel 2c = Re, 2c+1 = Im
-    // of audio channel c. z layout: [channel][frame][freq].
-    for (int c = 0; c < channels; ++c) {
-        for (int t = 0; t < frames; ++t) {
-            const auto* zt = z + ((size_t)c * frames + t) * kFreqBins;
-            float* re = mag + ((size_t)(2 * c) * kFreqBins) * frames + t;
-            float* im = mag + ((size_t)(2 * c + 1) * kFreqBins) * frames + t;
-            for (int f = 0; f < kFreqBins; ++f) {
-                re[(size_t)f * frames] = zt[f].real();
-                im[(size_t)f * frames] = zt[f].imag();
-            }
-        }
-    }
-}
-
-void ispec(const std::complex<float>* z, int frames, int length, float* out) {
-    const int pad = kHop / 2 * 3;                        // 1536
-    // (ispectro's `length` argument would be le * kHop + 2 * pad; the
-    // center-trimmed OLA output already has exactly that many samples.)
-    const int totalFrames = frames + 4;                  // F.pad(z, (2, 2))
-    const int rawLen = (totalFrames - 1) * kHop + kNfft;
-    const float scale = std::sqrt((float)kNfft);        // normalized=True
-    const auto& win = hann();
-
-    std::vector<float> ola(rawLen, 0.f), env(rawLen, 0.f);
-    std::vector<std::complex<float>> buf(kNfft);
-
-    for (int f = 0; f < totalFrames; ++f) {
-        std::fill(buf.begin(), buf.end(), std::complex<float>{0.f, 0.f});
-        if (f >= 2 && f < 2 + frames) {
-            const auto* src = z + (size_t)(f - 2) * kFreqBins;
-            for (int k = 0; k < kFreqBins; ++k) buf[k] = src[k];
-            // bin kFreqBins (2048) is the zero freq-pad from _ispec.
-            for (int k = 1; k < kFreqBins; ++k)
-                buf[kNfft - k] = std::conj(buf[k]);
-        }
-        fft().inverse(buf.data());
-        const size_t off = (size_t)f * kHop;
+void scnetIstft(const std::complex<float>* z, int frames, double* out) {
+    const int outLen = (frames - 1) * kHop;
+    const int rawLen = outLen + kNfft;
+    const double scale = std::sqrt((double)kNfft);  // undo normalized=True
+    std::vector<double> buf(rawLen, 0.0), env(rawLen, 0.0);
+    std::vector<std::complex<double>> spec(kNfft);
+    for (int t = 0; t < frames; ++t) {
+        const auto* src = z + (size_t)t * kFreqBinsFull;
+        for (int k = 0; k < kFreqBinsFull; ++k)
+            spec[k] = {(double)src[k].real() * scale,
+                       (double)src[k].imag() * scale};
+        for (int k = 1; k < kNfft / 2; ++k)
+            spec[kNfft - k] = std::conj(spec[k]);
+        fftD().inverse(spec.data());
+        const size_t off = (size_t)t * kHop;
         for (int n = 0; n < kNfft; ++n) {
-            ola[off + n] += buf[n].real() * win[n];
-            env[off + n] += win[n] * win[n];
+            buf[off + n] += spec[n].real();
+            env[off + n] += 1.0;
         }
     }
+    for (int i = 0; i < outLen; ++i) {
+        const size_t raw = (size_t)(kNfft / 2 + i);
+        const double e = env[raw];
+        out[i] = e > 1e-8 ? buf[raw] / e : 0.0;
+    }
+}
 
-    // center=True: drop nfft/2 from both ends -> `target` samples remain,
-    // then _ispec slices [pad, pad + length).
+// --------------------------------------------------------------- Spleeter
+void spleeterStft(const double* x, int length,
+                  std::vector<std::complex<double>>& spec) {
+    const int frames = spleeterFrames(length);
+    const int total = (frames - 1) * kHop + kNfft;
+    const auto& win = hann();
+    std::vector<double> p(total, 0.0);
+    std::memcpy(p.data() + kSpleeterPad, x, sizeof(double) * (size_t)length);
+    spec.assign((size_t)frames * kFreqBinsFull, {0.0, 0.0});
+    std::vector<std::complex<double>> frame(kNfft);
+    for (int t = 0; t < frames; ++t) {
+        const double* src = p.data() + (size_t)t * kHop;
+        for (int n = 0; n < kNfft; ++n) frame[n] = {src[n] * win[n], 0.0};
+        fftD().forward(frame.data());
+        auto* dst = spec.data() + (size_t)t * kFreqBinsFull;
+        for (int k = 0; k < kFreqBinsFull; ++k) dst[k] = frame[k];
+    }
+}
+
+void spleeterIstft(const std::complex<double>* spec, int frames, int length,
+                   double* out) {
+    const int total = (frames - 1) * kHop + kNfft;
+    const auto& win = hann();
+    std::vector<double> ola(total, 0.0), wsum(total, 0.0);
+    std::vector<std::complex<double>> frame(kNfft);
+    for (int t = 0; t < frames; ++t) {
+        const auto* src = spec + (size_t)t * kFreqBinsFull;
+        for (int k = 0; k < kFreqBinsFull; ++k) frame[k] = src[k];
+        for (int k = 1; k < kNfft / 2; ++k)
+            frame[kNfft - k] = std::conj(frame[k]);
+        fftD().inverse(frame.data());
+        const size_t off = (size_t)t * kHop;
+        for (int n = 0; n < kNfft; ++n) {
+            ola[off + n] += frame[n].real() * win[n];
+            wsum[off + n] += win[n] * win[n];
+        }
+    }
     for (int i = 0; i < length; ++i) {
-        const size_t raw = (size_t)(kNfft / 2 + pad + i);
-        const float e = env[raw];
-        out[i] = (e > 1e-8f ? ola[raw] / e : 0.f) * scale;
+        const size_t raw = (size_t)(kSpleeterPad + i);
+        const double e = wsum[raw];
+        out[i] = e > 1e-8 ? ola[raw] / e : 0.0;
     }
 }
 

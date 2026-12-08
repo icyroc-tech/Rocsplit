@@ -53,13 +53,47 @@ MainComponent::MainComponent() : progressBar (progress)
     licenseLabel.setColour (juce::Label::textColourId, juce::Colour (0.96f, 0.76f, 0.32f));
     addAndMakeVisible (licenseLabel);
 
+    // Machine code: keys are locked to a machine, so the buyer sends
+    // this code to Kravyn Audio to get their key. Read-only editor so
+    // the text is selectable/copyable, plus a one-click copy button.
+    machineHintLabel.setText ("This PC's machine code \xe2\x80\x94 send it to Kravyn Audio "
+                              "to get your license key:",
+                              juce::dontSendNotification);
+    machineHintLabel.setColour (juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible (machineHintLabel);
+    machineCodeEditor.setReadOnly (true);
+    machineCodeEditor.setMultiLine (false);
+    machineCodeEditor.setText (Licensing::machineCode(), juce::dontSendNotification);
+    addAndMakeVisible (machineCodeEditor);
+    copyCodeButton.addListener (this);
+    addAndMakeVisible (copyCodeButton);
+
     logBox.setMultiLine (true);
     logBox.setReadOnly (true);
     addAndMakeVisible (logBox);
 
     refreshLicenseUI();
     refreshSeparateEnabled();
-    setSize (720, 620);
+    setSize (720, 668);
+
+    // Soft license check-in on launch (async; a failure changes
+    // nothing, a "revoked" answer drops the app back to trial).
+    runCheckIn();
+}
+
+void MainComponent::runCheckIn()
+{
+    auto* app = juce::JUCEApplication::getInstance();
+    Licensing::checkInAsync (app != nullptr ? app->getApplicationVersion() : juce::String(),
+        [this] (Licensing::CheckInResult result) { onCheckInResult (result); });
+}
+
+void MainComponent::onCheckInResult (Licensing::CheckInResult result)
+{
+    if (result == Licensing::CheckInResult::Revoked)
+        log ("This license has been revoked \xe2\x80\x94 contact Kravyn Audio.");
+    refreshLicenseUI();
+    refreshSeparateEnabled();
 }
 
 MainComponent::~MainComponent() = default;
@@ -103,6 +137,12 @@ void MainComponent::resized()
     activateButton.setBounds (lrow);
     licenseLabel.setBounds (area.removeFromTop (22));
     area.removeFromTop (6);
+    machineHintLabel.setBounds (area.removeFromTop (20));
+    auto mrow = area.removeFromTop (28);
+    copyCodeButton.setBounds (mrow.removeFromRight (100));
+    mrow.removeFromRight (8);
+    machineCodeEditor.setBounds (mrow);
+    area.removeFromTop (8);
     logBox.setBounds (area);
 }
 
@@ -131,17 +171,19 @@ void MainComponent::buttonClicked (juce::Button* b)
     else if (b == &separateButton) startSeparation();
     else if (b == &activateButton)
     {
-        if (Licensing::storeKey (licenseEditor.getText()))
-        {
+        const auto status = Licensing::activateKey (licenseEditor.getText());
+        if (status == Licensing::Status::Valid)
             licenseEditor.clear();
-            log ("License activated. Thank you!");
-        }
-        else
-        {
-            log ("That key did not verify. Paste the full STEM1 key (or the .stemlicense contents).");
-        }
+        log (Licensing::statusMessage (status));
         refreshLicenseUI();
         refreshSeparateEnabled();
+        if (status == Licensing::Status::Valid)
+            runCheckIn();   // soft check-in on activation
+    }
+    else if (b == &copyCodeButton)
+    {
+        juce::SystemClipboard::copyTextToClipboard (Licensing::machineCode());
+        log ("Machine code copied.");
     }
 }
 
@@ -182,6 +224,16 @@ void MainComponent::refreshLicenseUI()
     auto lic = Licensing::storedLicense();
     if (lic.valid)
         licenseLabel.setText ("Licensed to " + lic.name, juce::dontSendNotification);
+    else if (lic.status == Licensing::Status::Valid && lic.staleCheckIn)
+        licenseLabel.setText ("Connect to the internet once to refresh your license.",
+                              juce::dontSendNotification);
+    else if (lic.status == Licensing::Status::LegacyKey)
+        licenseLabel.setText ("Key issued before machine locking \xe2\x80\x94 contact Kravyn "
+                              "Audio for a free replacement key",
+                              juce::dontSendNotification);
+    else if (lic.status == Licensing::Status::WrongMachine)
+        licenseLabel.setText ("Stored key is locked to a different machine",
+                              juce::dontSendNotification);
     else
         licenseLabel.setText ("Free trial: " + juce::String (Licensing::trialRemaining())
                                   + " of 3 separations left",

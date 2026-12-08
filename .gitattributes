@@ -1,4 +1,4 @@
-# The HTDemucs model weights exceed GitHub's 100 MB per-file limit and are
-# stored in Git LFS. The workflow checks out with lfs: true.
-model/htdemucs_core.onnx.data filter=lfs diff=lfs merge=lfs -text
-model/htdemucs_core.onnx filter=lfs diff=lfs merge=lfs -text
+# No Git LFS: every model file in model/ is under GitHub's 100 MB
+# per-file limit (scnet-large.onnx ~45 MB, spleeter/*.onnx ~39 MB each)
+# and is stored as a plain git file. The previous model weights that
+# needed LFS were removed 2026-12-08 (not cleared for commercial use).

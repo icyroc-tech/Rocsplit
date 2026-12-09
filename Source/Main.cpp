@@ -1,5 +1,6 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "MainComponent.h"
+#include "RocLog.h"
 
 class RocSplitApplication : public juce::JUCEApplication
 {
@@ -10,6 +11,8 @@ public:
 
     void initialise (const juce::String&) override
     {
+        RocLog::log ("app", "RocSplit launched \xe2\x80\x94 version " + getApplicationVersion()
+                            + ", OS: " + juce::SystemStats::getOperatingSystemName());
         mainWindow = std::make_unique<MainWindow> (getApplicationName());
     }
 

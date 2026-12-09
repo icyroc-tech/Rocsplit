@@ -15,6 +15,19 @@ USING IT
   3. Tick the stems you want (Instrumental gives you a karaoke mix)
   4. SEPARATE - stems land in the output folder
 
+SPLIT DRUMS (KIT SPLIT)
+  RocSplit can also split the drums themselves into a full kit:
+  kick, snare, toms, hi-hat, ride and crash, one WAV each.
+  - With the "Kit split" switch on (it starts on), the split runs by
+    itself right after a separation that kept the Drums stem.
+  - Or press "Split Drums" any time after a separation to run it
+    on that drums stem again.
+  The six pieces land in a folder called "<song> - kit" next to the
+  stems. It runs on the drums stem only, and it takes a while - the
+  drum model is big. If the model file (mdx23c-drumsep.onnx) is
+  missing from the folder next to RocSplit.exe, the app will say so
+  on screen instead of failing quietly - re-extract the full zip.
+
 LICENSE
   The beta runs free for 3 separations. License keys are locked to one
   machine: the app shows "This PC's machine code" at the bottom - send
@@ -24,5 +37,7 @@ LICENSE
 PLEASE REPORT BACK
   - Your Windows version (10 or 11) and whether your PC is Intel/AMD or ARM
   - Did it open? Did a separation finish? How long did it take?
+  - Did Split Drums run? Did the "<song> - kit" folder appear with all
+    six pieces, and how did they sound?
   - Anything that looked broken, froze, or sounded wrong
   Send reports to the person who gave you this beta. Screenshots help!

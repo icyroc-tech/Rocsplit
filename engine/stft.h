@@ -18,6 +18,7 @@
 // Layouts:
 //   SCNet z:     [frame][freq] complex, freq count = kFreqBinsFull (2049)
 //   Spleeter z:  [frame][freq] complex, freq count = kFreqBinsFull (2049)
+//   MDX23C z:    [frame][freq] complex, freq count = kMdxBins (1024)
 
 #include <complex>
 #include <vector>
@@ -59,5 +60,31 @@ void spleeterStft(const double* x, int length,
 // trimmed), dividing by the squared-window envelope where it is > 1e-8.
 void spleeterIstft(const std::complex<double>* spec, int frames, int length,
                    double* out);
+
+// --- MDX23C DrumSep --------------------------------------------------------
+// The torch.stft / torch.istft pair inside the Mac drumsplit model
+// (model_mdx23c.py, class STFT): periodic Hann window, n_fft 2048,
+// hop 512, center=True reflect padding, UNnormalized. The forward keeps
+// only the first kMdxBins of the 1025 rfft bins (the model's dim_f
+// truncation); the inverse zero-pads the spectrum back to 1025 bins
+// before the overlap-add, like torch.istft (squared-window envelope
+// division where it is > 1e-8, center pad cropped).
+inline constexpr int kMdxNfft = 2048;
+inline constexpr int kMdxHop = 512;
+inline constexpr int kMdxBins = 1024;  // dim_f (of 1025 rfft bins)
+
+// Frames produced for a segment of `length` samples (length is always
+// a multiple of kMdxHop in the kit engine): length / kMdxHop + 1.
+inline int mdxFrames(int length) { return length / kMdxHop + 1; }
+
+// STFT of one channel: x[length] -> z ([frame][freq], mdxFrames(length)
+// frames). Reflect-centers like torch.stft(center=True).
+void mdxStft(const float* x, int length,
+             std::vector<std::complex<float>>& z, int& framesOut);
+
+// Inverse of mdxStft: z ([frame][freq], kMdxBins bins per frame) ->
+// out, which receives (frames - 1) * kMdxHop samples (the center crop
+// is applied).
+void mdxIstft(const std::complex<float>* z, int frames, double* out);
 
 }  // namespace rocsplit::dsp

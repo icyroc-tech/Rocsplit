@@ -74,6 +74,14 @@ const Fft<double>& fftD() {
     static const Fft<double> f(kNfft);
     return f;
 }
+const Fft<float>& fftF2048() {
+    static const Fft<float> f(kMdxNfft);
+    return f;
+}
+const Fft<double>& fftD2048() {
+    static const Fft<double> f(kMdxNfft);
+    return f;
+}
 
 // Periodic Hann window (numpy.hanning(nfft + 1)[:-1] == torch.hann_window
 // default), double-computed.
@@ -82,6 +90,17 @@ const std::vector<double>& hann() {
         std::vector<double> v(kNfft);
         for (int i = 0; i < kNfft; ++i)
             v[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * i / kNfft);
+        return v;
+    }();
+    return w;
+}
+
+// Periodic Hann window for the MDX23C transform (length 2048).
+const std::vector<double>& hann2048() {
+    static const std::vector<double> w = [] {
+        std::vector<double> v(kMdxNfft);
+        for (int i = 0; i < kMdxNfft; ++i)
+            v[i] = 0.5 - 0.5 * std::cos(2.0 * kPi * i / kMdxNfft);
         return v;
     }();
     return w;
@@ -185,6 +204,52 @@ void spleeterIstft(const std::complex<double>* spec, int frames, int length,
         const size_t raw = (size_t)(kSpleeterPad + i);
         const double e = wsum[raw];
         out[i] = e > 1e-8 ? ola[raw] / e : 0.0;
+    }
+}
+
+// --------------------------------------------------------------- MDX23C
+void mdxStft(const float* x, int length,
+             std::vector<std::complex<float>>& z, int& framesOut) {
+    const int frames = mdxFrames(length);
+    framesOut = frames;
+    const auto& win = hann2048();
+    z.assign((size_t)frames * kMdxBins, {0.f, 0.f});
+    std::vector<std::complex<float>> frame(kMdxNfft);
+    for (int t = 0; t < frames; ++t) {
+        const int base = t * kMdxHop - kMdxNfft / 2;  // center=True
+        for (int n = 0; n < kMdxNfft; ++n)
+            frame[n] = {(float)(x[reflectIndex(base + n, length)] * win[n]),
+                        0.f};
+        fftF2048().forward(frame.data());
+        auto* dst = z.data() + (size_t)t * kMdxBins;
+        for (int k = 0; k < kMdxBins; ++k) dst[k] = frame[k];
+    }
+}
+
+void mdxIstft(const std::complex<float>* z, int frames, double* out) {
+    const int outLen = (frames - 1) * kMdxHop;
+    const int rawLen = outLen + kMdxNfft;
+    const auto& win = hann2048();
+    std::vector<double> buf(rawLen, 0.0), env(rawLen, 0.0);
+    std::vector<std::complex<double>> spec(kMdxNfft);
+    for (int t = 0; t < frames; ++t) {
+        const auto* src = z + (size_t)t * kMdxBins;
+        for (int k = 0; k < kMdxBins; ++k)
+            spec[k] = {(double)src[k].real(), (double)src[k].imag()};
+        spec[kMdxBins] = {0.0, 0.0};  // zero-padded Nyquist bin (1024)
+        for (int k = 1; k < kMdxNfft / 2; ++k)
+            spec[kMdxNfft - k] = std::conj(spec[k]);
+        fftD2048().inverse(spec.data());
+        const size_t off = (size_t)t * kMdxHop;
+        for (int n = 0; n < kMdxNfft; ++n) {
+            buf[off + n] += spec[n].real() * win[n];
+            env[off + n] += win[n] * win[n];
+        }
+    }
+    for (int i = 0; i < outLen; ++i) {
+        const size_t raw = (size_t)(kMdxNfft / 2 + i);
+        const double e = env[raw];
+        out[i] = e > 1e-8 ? buf[raw] / e : 0.0;
     }
 }
 

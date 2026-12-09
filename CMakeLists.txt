@@ -41,7 +41,9 @@ target_sources(RocSplit PRIVATE
     Source/Main.cpp
     Source/MainComponent.cpp
     Source/Licensing.cpp
+    Source/RocLog.cpp
     Source/SeparatorEngine.cpp
+    Source/KitEngine.cpp
     Source/ed25519/add_scalar.c
     Source/ed25519/fe.c
     Source/ed25519/ge.c
@@ -81,6 +83,7 @@ if(ROCSPLIT_ENGINE_ONNX)
 
     target_sources(RocSplit PRIVATE
         engine/engine.cpp
+        engine/kit.cpp
         engine/stft.cpp)
     target_include_directories(RocSplit PRIVATE
         engine
@@ -95,6 +98,7 @@ if(ROCSPLIT_ENGINE_ONNX)
                 "${ROCSPLIT_ORT_DIR}/lib/onnxruntime.dll"
                 "${ROCSPLIT_ORT_DIR}/lib/onnxruntime_providers_shared.dll"
                 "${ROCSPLIT_MODEL_DIR}/scnet-large.onnx"
+                "${ROCSPLIT_MODEL_DIR}/mdx23c-drumsep.onnx"
                 "$<TARGET_FILE_DIR:RocSplit>"
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${ROCSPLIT_MODEL_DIR}/spleeter"
@@ -107,6 +111,7 @@ if(ROCSPLIT_ENGINE_ONNX)
         add_custom_command(TARGET RocSplit POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                 "${ROCSPLIT_MODEL_DIR}/scnet-large.onnx"
+                "${ROCSPLIT_MODEL_DIR}/mdx23c-drumsep.onnx"
                 "$<TARGET_FILE_DIR:RocSplit>"
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${ROCSPLIT_MODEL_DIR}/spleeter"

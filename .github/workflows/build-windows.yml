@@ -13,10 +13,14 @@ jobs:
   build:
     runs-on: windows-2022
     steps:
-      # The model files (scnet-large.onnx ~45 MB, spleeter/*.onnx ~39 MB
-      # each) are all under GitHub's 100 MB per-file limit and live in
-      # plain git - no Git LFS needed.
+      # The separation models (scnet-large.onnx ~45 MB, spleeter/*.onnx
+      # ~39 MB each) are under GitHub's 100 MB per-file limit and live
+      # in plain git. The drum kit-split model (mdx23c-drumsep.onnx,
+      # ~437 MB) exceeds the limit and is stored in Git LFS, so the
+      # checkout must pull LFS objects.
       - uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Configure
         run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DROCSPLIT_ENGINE_ONNX=1
@@ -38,7 +42,8 @@ jobs:
           foreach ($f in @("RocSplit.exe",
                            "onnxruntime.dll",
                            "onnxruntime_providers_shared.dll",
-                           "scnet-large.onnx")) {
+                           "scnet-large.onnx",
+                           "mdx23c-drumsep.onnx")) {
             if (-not (Test-Path "$rel/$f")) { throw "Missing expected build output: $rel/$f" }
             Copy-Item "$rel/$f" dist/
           }

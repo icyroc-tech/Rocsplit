@@ -1,4 +1,5 @@
 #include "SeparatorEngine.h"
+#include "RocLog.h"
 
 // Phase 2: the ONNX engine is linked. The C++ engine (engine/engine.cpp
 // + engine/stft.cpp) runs SCNet-large — and, for Best, the Spleeter
@@ -195,9 +196,14 @@ private:
         juce::String error;
         if (! decodeToStereo44100 (req.inputFile, song, error))
         {
+            RocLog::log ("engine", "decode failed for " + req.inputFile.getFileName()
+                                   + ": " + error);
             message = error;
             return;
         }
+        RocLog::log ("engine", "decoded " + req.inputFile.getFileName() + " ("
+                               + juce::String (song.getNumSamples() / (double) rocsplit::kSampleRate, 1)
+                               + "s at 44.1 kHz stereo)");
 
         // Trim in/out (seconds at 44.1 kHz; 0/0 = full song).
         const int total = song.getNumSamples();
@@ -221,10 +227,13 @@ private:
         const auto modelDir = findModelDir();
         if (! modelDir.isDirectory())
         {
+            RocLog::log ("engine", "model folder not found (scnet-large.onnx) — searched "
+                                   "next to the app, model/ subfolder, working directory");
             message = "Could not find the separation models (scnet-large.onnx) "
                       "next to the app. Re-extract the full RocSplit zip.";
             return;
         }
+        RocLog::log ("engine", "model folder: " + modelDir.getFullPathName());
 
         report (0.03, "Loading model...");
         std::string createError;
@@ -234,9 +243,12 @@ private:
             &createError);
         if (separator == nullptr)
         {
+            RocLog::log ("engine", "model failed to load: " + juce::String (createError));
             message = "Model failed to load: " + juce::String (createError);
             return;
         }
+        RocLog::log ("engine", "model loaded ("
+                               + juce::String (req.bestQuality ? "Best" : "Fast") + ")");
 
         // Interleave for the engine.
         std::vector<float> interleaved ((size_t) numFrames * 2);
@@ -250,10 +262,18 @@ private:
                                   * (size_t) numFrames);
         std::string sepError;
         report (0.05, "Separating...");
+        RocLog::log ("engine", "separating " + juce::String (numFrames / (double) rocsplit::kSampleRate, 1)
+                               + "s of audio...");
         const bool separated = separator->separate (
             interleaved.data(), (size_t) numFrames, stems.data(), &sepError,
             [this] (int doneChunks, int totalChunks)
             {
+                // Step markers for the log: every 10th work unit and
+                // the last one, so the log shows how far a stuck or
+                // crashed run actually got.
+                if (doneChunks % 10 == 0 || doneChunks == totalChunks)
+                    RocLog::log ("engine", "step " + juce::String (doneChunks)
+                                           + " of " + juce::String (totalChunks));
                 const double f = totalChunks > 0
                                      ? (double) doneChunks / (double) totalChunks
                                      : 0.0;
@@ -263,9 +283,11 @@ private:
             });
         if (! separated)
         {
+            RocLog::log ("engine", "separation failed: " + juce::String (sepError));
             message = "Separation failed: " + juce::String (sepError);
             return;
         }
+        RocLog::log ("engine", "separation complete");
 
         if (isCancelled())
         {
@@ -274,7 +296,11 @@ private:
         }
 
         report (0.94, "Writing stems...");
-        req.outputFolder.createDirectory();
+        const auto dirResult = req.outputFolder.createDirectory();
+        if (dirResult.failed())
+            RocLog::log ("engine", "could not create output folder "
+                                   + req.outputFolder.getFullPathName()
+                                   + ": " + dirResult.getErrorMessage());
         const auto baseName = req.inputFile.getFileNameWithoutExtension();
 
         auto stemBuffer = [&] (rocsplit::Stem stem)
@@ -296,7 +322,14 @@ private:
             juce::File outFile = req.outputFolder.getChildFile (
                 baseName + suffix + ".wav");
             if (writeWav (outFile, b, rocsplit::kSampleRate))
+            {
                 outputs.add (outFile);
+                RocLog::log ("engine", "wrote " + outFile.getFileName());
+            }
+            else
+            {
+                RocLog::log ("engine", "FAILED to write " + outFile.getFullPathName());
+            }
         };
 
         if (req.stemsDrums)  { auto b = stemBuffer (rocsplit::Stem::Drums);  emit ("_drums", b); }
@@ -323,12 +356,15 @@ private:
 
         if (outputs.isEmpty())
         {
+            RocLog::log ("engine", "nothing was written (no stems selected, or every write failed)");
             message = "Nothing was written — pick at least one stem or the instrumental.";
             return;
         }
 
         ok = true;
         message = "Done — " + juce::String (outputs.size()) + " file(s) written.";
+        RocLog::log ("engine", message + " Output folder: "
+                                       + req.outputFolder.getFullPathName());
         report (1.0, message);
     }
 
